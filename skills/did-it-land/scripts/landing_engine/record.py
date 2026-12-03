@@ -1,8 +1,13 @@
-"""The Landing Loop record: one JSON file per bet, landing/<bet-slug>.json, shared by the eleven Landing Loop skills, the Leader Report among them.
+"""The Landing Loop record: one JSON file per bet, landing/<bet-slug>.json, shared by the loop skills.
 
-did-it-land reads the whole record and writes only its own key, `landed`. Every other key (portfolio, spec,
-evals, cost, and any key a later skill adds) is kept exactly as it was found. Every figure written carries
-value, unit, source, window (from, to) and as_of. The status word is computed in did_it_land.py, never by the model.
+Rules (landing-loop CONTRACT.md):
+  - Each skill writes only its own key and keeps every other key exactly as it found it.
+  - A skill reads only keys earlier than its own in ORDER (upstream() enforces this).
+  - Every figure carries value, unit, source, window (from, to) and as_of. No figure without a source.
+
+Built from did-it-land's skills/did-it-land/scripts/loop.py (v0.3.6, commit d4100b2), the most complete of the
+eight copies, with the read order and the key placement option taken from decision-record and release-readiness.
+MATCH-TEST.md lists where the eight copies differ.
 
 Standard library only. Python 3.11 or later.
 """
@@ -17,7 +22,10 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "landing-loop/1"
-KEY = "landed"
+# The record order. A skill reads only keys earlier than its own (CONTRACT.md, tools/sample.py in landing-loop).
+ORDER = ("portfolio", "decisions", "spec", "release", "cost", "evals", "landed", "signals", "postmortem", "board_qa")
+# Keys every record carries, written when a record is opened and never by a skill's own write.
+HEAD = ("schema", "bet", "brief")
 MAX_RECORD_BYTES = 2_000_000
 
 
@@ -59,6 +67,23 @@ def load(folder: Path, bet_slug: str) -> dict[str, Any] | None:
     return record
 
 
+def _check_key(key: str) -> None:
+    if key not in ORDER:
+        raise RecordError(f"{key!r} is not a loop key. The keys, in order: {', '.join(ORDER)}.")
+
+
+def upstream(record: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    """What the skill that owns `key` may read: schema, bet and brief, and only the keys earlier than `key` in ORDER.
+
+    A later key, or a key outside ORDER, is left out, so a skill cannot read ahead of its step.
+    """
+    _check_key(key)
+    if not record:
+        return {}
+    allowed = set(HEAD) | set(ORDER[: ORDER.index(key)])
+    return {k: v for k, v in record.items() if k in allowed}
+
+
 def figure(value: Any, unit: str, source: str, window_from: str | None, window_to: str | None, as_of: str) -> dict[str, Any]:
     """One figure in the loop's shape. No figure without a source."""
     if not source:
@@ -66,17 +91,17 @@ def figure(value: Any, unit: str, source: str, window_from: str | None, window_t
     return {"value": value, "unit": unit, "source": source, "window": {"from": window_from, "to": window_to}, "as_of": as_of}
 
 
-def _figures_in(obj: Any, prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
+def figures_in(obj: Any, prefix: str = "") -> list[tuple[str, dict[str, Any]]]:
     """Every figure-shaped entry (a dict with value and source) inside a key, with its dotted name."""
     found: list[tuple[str, dict[str, Any]]] = []
     if isinstance(obj, dict):
         if "value" in obj and "source" in obj:
             return [(prefix or "value", obj)]
         for k, v in obj.items():
-            found += _figures_in(v, f"{prefix}.{k}" if prefix else str(k))
+            found += figures_in(v, f"{prefix}.{k}" if prefix else str(k))
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
-            found += _figures_in(v, f"{prefix}[{i}]")
+            found += figures_in(v, f"{prefix}[{i}]")
     return found
 
 
@@ -89,7 +114,7 @@ def context(record: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
         return {}
     out: dict[str, list[dict[str, Any]]] = {}
     for key in ("evals",):
-        figs = _figures_in(record.get(key))
+        figs = figures_in(record.get(key))
         if figs:
             out[key] = [
                 {"name": name, "value": f.get("value"), "unit": f.get("unit", ""), "source": str(f.get("source", "")), "as_of": f.get("as_of")}
@@ -152,17 +177,41 @@ def cost_check(record: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"budget_status": word, "cited_from": tool, "lines": lines, "window": window, "text": text}
 
 
-def write(folder: Path, bet_slug: str, brief_path: Path, landed: dict[str, Any]) -> Path:
-    """Write the `landed` key. A new record gets schema, bet and brief; an existing one keeps every other key unchanged."""
+def _placed(record: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
+    """The record with `key` set in its place in ORDER: replaced where it stands, else before the first later key.
+
+    release-readiness's rule. Keys outside ORDER keep their place.
+    """
+    if key in record:
+        return {**record, key: value}
+    later = set(ORDER[ORDER.index(key) + 1 :])
+    out: dict[str, Any] = {}
+    for k, v in record.items():
+        if k in later and key not in out:
+            out[key] = value
+        out[k] = v
+    out.setdefault(key, value)
+    return out
+
+
+def write(folder: Path, bet_slug: str, key: str, value: dict[str, Any], brief_path: Path | None = None, *, in_order: bool = False) -> Path:
+    """Write one key and keep every other key exactly as it was. Written whole, then moved into place.
+
+    A new record gets schema, bet and brief (brief only when brief_path is given). An existing key is replaced where it
+    stands; a new key goes at the end (did-it-land's rule) or, with in_order, in its place in ORDER.
+    """
+    _check_key(key)
     p = path_for(folder, bet_slug)
     record = load(folder, bet_slug)
     if record is None:
-        # The brief's path relative to the working folder, so the record reads the same on any machine.
-        rel = Path(os.path.relpath(brief_path.resolve(), folder.resolve())).as_posix()
-        record = {"schema": SCHEMA, "bet": bet_slug, "brief": {"path": rel, "sha256": sha256(brief_path)}}
-    record[KEY] = landed
+        record = {"schema": SCHEMA, "bet": bet_slug}
+        if brief_path is not None:
+            # The brief's path relative to the working folder, so the record reads the same on any machine.
+            rel = Path(os.path.relpath(brief_path.resolve(), folder.resolve())).as_posix()
+            record["brief"] = {"path": rel, "sha256": sha256(brief_path)}
+    out = _placed(record, key, value) if in_order else {**record, key: value}
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(p)
     return p

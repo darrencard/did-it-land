@@ -1,4 +1,4 @@
-"""House rules for every file in the repository: wording, versions and the vendored brief parser."""
+"""House rules for every file in the repository: wording, versions and the engine's brief parser."""
 
 import json
 import re
@@ -9,7 +9,7 @@ from _path import ROOT, SCRIPTS
 
 # isort: split
 import did_it_land
-import landing_brief
+from landing_engine import brief as landing_brief
 
 TEXT = [p for p in ROOT.rglob("*") if p.is_file() and p.suffix in {".md", ".py", ".json", ".toml", ".yml", ".txt"} and not {".git", ".ruff_cache", "runs", "vendor"} & set(p.parts)]
 BANNED = re.compile(r"\b(AI-powered|unlock|supercharge|seamless|robust|get started)\b", re.I)
@@ -65,7 +65,7 @@ class Versions(unittest.TestCase):
         plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         skill = re.search(r'version: "([^"]+)"', (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")).group(1)
-        self.assertEqual({plugin, project, skill}, {"0.3.6"})
+        self.assertEqual({plugin, project, skill}, {"0.3.7"})
 
 
 class BriefSchema(unittest.TestCase):
