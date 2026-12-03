@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7, 2026-12-02
+
+- The read runs on landing-engine (github.com/darrencard/landing-engine, 0.1.0 at 919e574), copied unchanged into `scripts/landing_engine/` by its `tools/sync.py` and pinned by sha256 in `VENDORED.json`. `scripts/landing_brief.py`, `scripts/loop.py`, `scripts/checks.py` and the status code in `did_it_land.py` are deleted; `did_it_land.py` keeps the command line, the Markdown twin and the prose check. Step 3 of the one-engine plan.
+- No output changes: the same status, reason, figures and flags for every bet (landing-engine MATCH-TEST.md, 24 of 24), the committed Acme sample rebuilds with only the version stamp changed, and records keep the `did-it-land` stamp in `computed_by`.
+- The record is now read in the loop's order: only the keys before `landed`. did-it-land used only `brief`, `evals` and `cost`, so nothing it shows changes.
+- Tests: the engine matches its pin, no old copy is back, and the stamp stays did-it-land's.
+
 ## 0.3.6, 2026-11-27
 
 - Status cells never wrap to three lines: a watch row held past its target says why on a second mono line under its figure (`16.9% → 18.1% · TARGET 18%`, then `PAST TARGET · INSIDE NORMAL UPS AND DOWNS`), as the site's hero scorecard does, so no project name wraps at 1280 or 1100, and the status cell keeps only the status word and the cost word. The project detail's label column is 144px, so "ON THE DUE DATE" fits on one line. Tests.

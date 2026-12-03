@@ -15,9 +15,9 @@ from _path import FIXTURE, SCRIPTS
 # isort: split
 import did_it_land
 import from_run
-import loop
 import render_html
 import svgkit
+from landing_engine import record as loop
 
 SKILL = SCRIPTS.parent
 LIVE = FIXTURE.parent.parent / "live"
@@ -44,10 +44,22 @@ class Pins(unittest.TestCase):
             digest = hashlib.sha256((SKILL / rel).read_bytes()).hexdigest()
             self.assertEqual(digest, info["sha256"], f"{rel} changed. Copy it again from landing-loop at the pinned commit and update VENDORED.json.")
 
-    def test_brief_parser_is_the_one_the_loop_shares(self):
-        # The same hash spec-auditor pins, so every skill in the loop reads the brief the same way.
-        digest = hashlib.sha256((SCRIPTS / "landing_brief.py").read_bytes()).hexdigest()
-        self.assertEqual(digest, "2d13573543c74ebe1bf001b97287287474a0ec298f34709a1bbfc643be051948")
+    def test_engine_matches_its_landing_engine_pin(self):
+        # Every skill in the loop pins the same engine, so the brief, the record and the status rule are one copy.
+        pin = json.loads((SKILL / "VENDORED.json").read_text(encoding="utf-8"))["landing-engine"]
+        self.assertRegex(pin["commit"], r"^[0-9a-f]{40}$")
+        on_disk = {f"scripts/landing_engine/{p.name}" for p in (SCRIPTS / "landing_engine").glob("*.py")}
+        self.assertEqual(set(pin["files"]), on_disk, "a file was added to or removed from scripts/landing_engine; run landing-engine tools/sync.py")
+        for rel, info in pin["files"].items():
+            digest = hashlib.sha256((SKILL / rel).read_bytes()).hexdigest()
+            self.assertEqual(digest, info["sha256"], f"{rel} changed. Run landing-engine tools/sync.py again; never edit it here.")
+
+    def test_no_copy_of_the_engine_outside_it(self):
+        for old in ("landing_brief.py", "loop.py", "checks.py"):
+            self.assertFalse((SCRIPTS / old).exists(), f"scripts/{old} is back; the engine in scripts/landing_engine replaces it")
+
+    def test_records_keep_did_it_lands_stamp(self):
+        self.assertTrue(did_it_land.read(FIXTURE)["computed_by"].startswith("did-it-land "))
 
 
 class LoopRecord(unittest.TestCase):

@@ -3,7 +3,7 @@
 import unittest
 
 import _path  # noqa: F401
-import checks
+from landing_engine import checks
 
 
 class MetricMatch(unittest.TestCase):

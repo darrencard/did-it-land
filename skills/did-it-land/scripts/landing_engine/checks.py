@@ -1,5 +1,7 @@
 """The deterministic checks behind a post-launch read. Pure functions, standard library only.
 
+Moved unchanged from did-it-land skills/did-it-land/scripts/checks.py (v0.3.6, commit d4100b2).
+
 Ported from Throughline's analysis layer (TypeScript), kept close to the original so the two agree:
 
   same_metric, match_metric   metric-match.ts and the token match in landing.ts
